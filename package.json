@@ -1,7 +1,8 @@
+
 {
-  "name": "fadehost-telegram-starter-bot",
+  "name": "device-manager-bot",
   "version": "1.0.0",
-  "description": "A Telegram bot starter: commands, an inline button, an echo, polling or webhook mode. Hosted by FadeHost.",
+  "description": "Personal Android device manager Telegram bot",
   "type": "module",
   "main": "index.js",
   "scripts": {
@@ -12,6 +13,5 @@
   },
   "dependencies": {
     "grammy": "^1.30.0"
-  },
-  "license": "MIT"
+  }
 }
