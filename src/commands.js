@@ -10,31 +10,43 @@ export function registerCommands(
     .text("➕ ربط جهاز", "add_device")
     .text("📊 حالة السيرفر", "server_status").row()
     .text("📷 الكاميرا", "camera_menu")
-    .text("🖥️ الشاشة", "screen_menu").row()
-    .text("🎙️ الصوت", "audio_menu")
+    .text("🖼️ معرض الصور", "photos_menu").row()
+    .text("🖥️ الشاشة", "screen_menu")
+    .text("🎙️ الصوت", "audio_menu").row()
     .text("💬 الرسائل", "messages_menu").row()
     .text("📍 الموقع", "location_menu")
     .text("🔄 تحديث المعلومات", "refresh");
 
   const cameraMenu = new InlineKeyboard()
-    .text("📸 طلب صورة أمامية", "camera_front").row()
-    .text("📸 طلب صورة خلفية", "camera_back").row()
+    .text("📸 صورة أمامية", "camera_front").row()
+    .text("📸 صورة خلفية", "camera_back").row()
+    .text("⬅️ القائمة الرئيسية", "home");
+
+  const photosMenu = new InlineKeyboard()
+    .text("🖼️ اختيار صور للمشاركة", "photos_select").row()
+    .text("📤 مشاركة الصور المختارة", "photos_share").row()
     .text("⬅️ القائمة الرئيسية", "home");
 
   const screenMenu = new InlineKeyboard()
-    .text("🖥️ طلب مشاركة الشاشة", "screen_share").row()
-    .text("📷 طلب لقطة شاشة", "screen_capture").row()
+    .text("🖥️ مشاركة الشاشة", "screen_share").row()
+    .text("📷 لقطة شاشة", "screen_capture").row()
     .text("⏹️ إيقاف المشاركة", "screen_stop").row()
     .text("⬅️ القائمة الرئيسية", "home");
 
   const audioMenu = new InlineKeyboard()
-    .text("🎙️ طلب تسجيل صوت", "audio_record").row()
+    .text("🎙️ تسجيل صوت", "audio_record").row()
     .text("⬅️ القائمة الرئيسية", "home");
 
   const messagesMenu = new InlineKeyboard()
     .text("✉️ إرسال رسالة للتطبيق", "send_message").row()
     .text("🔔 إرسال إشعار للجهاز", "send_notification").row()
+    .text("📩 مشاركة الرسائل النصية", "sms_menu").row()
     .text("⬅️ القائمة الرئيسية", "home");
+
+  const smsMenu = new InlineKeyboard()
+    .text("✅ تفعيل مشاركة SMS", "sms_enable").row()
+    .text("⛔ إيقاف مشاركة SMS", "sms_disable").row()
+    .text("⬅️ قائمة الرسائل", "messages_menu");
 
   const waitingForText = new Map();
 
@@ -82,7 +94,7 @@ export function registerCommands(
 
   bot.command("start", async (ctx) => {
     await ctx.reply(
-      "🦅 أهلاً بك في لوحة تحكم أبو صقر 715\n\nاختر الخدمة:",
+      "🦅 أهلاً بك في لوحة التحكم\n\nاختر الخدمة:",
       { reply_markup: mainMenu }
     );
   });
@@ -159,7 +171,7 @@ export function registerCommands(
       await ctx.reply(
         `🔐 رمز ربط الجهاز:\n\n${code}\n\n` +
         `⏳ صالح لمدة 5 دقائق.\n` +
-        `أدخله داخل تطبيق أبو صقر على الجهاز الذي تملكه.`
+        `أدخله داخل التطبيق على الجهاز الذي تملكه.`
       );
       return;
     }
@@ -181,31 +193,38 @@ export function registerCommands(
       return;
     }
 
-    if (action === "camera_menu") {
-      await ctx.reply("📷 قائمة الكاميرا:", {
-        reply_markup: cameraMenu
-      });
+    const menus = {
+      camera_menu: ["📷 قائمة الكاميرا:", cameraMenu],
+      photos_menu: ["🖼️ معرض الصور:", photosMenu],
+      screen_menu: ["🖥️ قائمة الشاشة:", screenMenu],
+      audio_menu: ["🎙️ قائمة الصوت:", audioMenu],
+      messages_menu: ["💬 قائمة الرسائل:", messagesMenu],
+      sms_menu: ["📩 إعداد مشاركة الرسائل النصية:", smsMenu]
+    };
+
+    if (menus[action]) {
+      const [title, keyboard] = menus[action];
+      await ctx.reply(title, { reply_markup: keyboard });
       return;
     }
 
-    if (action === "screen_menu") {
-      await ctx.reply("🖥️ قائمة الشاشة:", {
-        reply_markup: screenMenu
-      });
+    if (action === "sms_enable") {
+      await requestDevice(ctx, "request_sms_consent");
       return;
     }
 
-    if (action === "audio_menu") {
-      await ctx.reply("🎙️ قائمة الصوت:", {
-        reply_markup: audioMenu
-      });
+    if (action === "sms_disable") {
+      await requestDevice(ctx, "stop_sms_sharing");
       return;
     }
 
-    if (action === "messages_menu") {
-      await ctx.reply("💬 قائمة الرسائل:", {
-        reply_markup: messagesMenu
-      });
+    if (action === "photos_select") {
+      await requestDevice(ctx, "request_photo_picker");
+      return;
+    }
+
+    if (action === "photos_share") {
+      await requestDevice(ctx, "share_selected_photos");
       return;
     }
 
@@ -232,11 +251,6 @@ export function registerCommands(
           ? "✉️ أرسل نص الرسالة التي تريد عرضها في التطبيق."
           : "🔔 أرسل نص الإشعار الذي تريد إظهاره على الجهاز."
       );
-      return;
-    }
-
-    if (action === "location_menu") {
-      await requestDevice(ctx, "request_location");
     }
   });
 
