@@ -2,25 +2,21 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { Bot } from "grammy";
 import { registerCommands } from "./src/commands.js";
-
 const token = process.env.TELEGRAM_BOT_TOKEN;
-const ownerId = process.env.TELEGRAM_OWNER_ID;
-
+const ownerId =
+  process.env.TELEGRAM_OWNER_ID ||
+  process.env.OWNER_IDS;
 if (!token || !ownerId) {
   console.error("Missing Telegram configuration.");
   process.exit(1);
 }
-
 const bot = new Bot(token);
-
-// تخزين الأجهزة ورموز الربط والطلبات
 const devices = new Map();
 const pairingCodes = new Map();
 const pendingCommands = new Map();
-
 // حماية البوت
 bot.use(async (ctx, next) => {
-  if (String(ctx.from?.id) !== ownerId) {
+  if (String(ctx.from?.id) !== String(ownerId)) {
     if (ctx.callbackQuery) {
       await ctx.answerCallbackQuery({
         text: "غير مصرح لك باستخدام هذا البوت.",
@@ -31,31 +27,24 @@ bot.use(async (ctx, next) => {
     }
     return;
   }
-
   await next();
 });
-
-// تسجيل الأوامر
+// تسجيل أوامر البوت
 registerCommands(bot, {
   devices,
   pairingCodes,
   pendingCommands
 });
-
-// قراءة بيانات الطلب
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let body = "";
-
     req.on("data", chunk => {
       body += chunk;
-
       if (body.length > 10000) {
         reject(new Error("Request body too large"));
         req.destroy();
       }
     });
-
     req.on("end", () => {
       try {
         resolve(JSON.parse(body || "{}"));
@@ -63,36 +52,28 @@ function readBody(req) {
         reject(new Error("Invalid JSON"));
       }
     });
-
     req.on("error", reject);
   });
 }
-
-// رد JSON
 function sendJson(res, status, data) {
   res.writeHead(status);
   res.end(JSON.stringify(data));
 }
-
-// التحقق من الجهاز
 function authenticateDevice(req) {
   const auth = req.headers.authorization || "";
-
   if (!auth.startsWith("Bearer ")) {
     return null;
   }
-
   const deviceToken = auth.slice(7);
-
   return [...devices.values()].find(
     device => device.deviceToken === deviceToken
   ) || null;
 }
-
-// استقبال طلبات السيرفر
 const server = http.createServer(async (req, res) => {
-  res.setHeader("Content-Type", "application/json; charset=utf-8");
-
+  res.setHeader(
+    "Content-Type",
+    "application/json; charset=utf-8"
+  );
   try {
     if (req.method === "GET" && req.url === "/") {
       return sendJson(res, 200, {
@@ -100,7 +81,6 @@ const server = http.createServer(async (req, res) => {
         status: "online"
       });
     }
-
     if (req.method === "GET" && req.url === "/api/status") {
       return sendJson(res, 200, {
         status: "online",
@@ -109,28 +89,25 @@ const server = http.createServer(async (req, res) => {
           .reduce((sum, queue) => sum + queue.length, 0)
       });
     }
-
-    // إنشاء ربط جهاز
+    // ربط جهاز
     if (req.method === "POST" && req.url === "/api/pair") {
       const data = await readBody(req);
-      const code = String(data.code || "").trim().toUpperCase();
+      const code = String(data.code || "")
+        .trim()
+        .toUpperCase();
       const pending = pairingCodes.get(code);
-
       if (
         !pending ||
         pending.expiresAt < Date.now() ||
-        pending.ownerId !== ownerId
+        pending.ownerId !== String(ownerId)
       ) {
         return sendJson(res, 401, {
           error: "Invalid or expired pairing code"
         });
       }
-
       pairingCodes.delete(code);
-
       const deviceToken = crypto.randomBytes(32).toString("hex");
       const deviceId = crypto.randomUUID();
-
       devices.set(deviceId, {
         deviceId,
         name: data.deviceName || data.model || "جهاز جديد",
@@ -142,90 +119,86 @@ const server = http.createServer(async (req, res) => {
         lastUpdate: null,
         deviceToken
       });
-
       pendingCommands.set(deviceId, []);
-
       return sendJson(res, 200, {
         success: true,
         deviceId,
         deviceToken
       });
     }
-
     // تحديث معلومات الجهاز
-    if (req.method === "POST" && req.url === "/api/device/update") {
+    if (
+      req.method === "POST" &&
+      req.url === "/api/device/update"
+    ) {
       const device = authenticateDevice(req);
-
       if (!device) {
         return sendJson(res, 401, {
           error: "Unauthorized device"
         });
       }
-
       const data = await readBody(req);
-
-      device.battery = Number(data.battery ?? device.battery);
+      device.battery = Number(
+        data.battery ?? device.battery
+      );
       device.internet = Boolean(data.internet);
       device.model = data.model || device.model;
-      device.manufacturer = data.manufacturer || device.manufacturer;
-      device.androidVersion = data.androidVersion || device.androidVersion;
+      device.manufacturer =
+        data.manufacturer || device.manufacturer;
+      device.androidVersion =
+        data.androidVersion || device.androidVersion;
       device.lastUpdate = new Date().toISOString();
-
       console.log("Device updated:", device.deviceId);
-
       return sendJson(res, 200, {
         success: true
       });
     }
-
-    // جلب الأوامر المعلقة للجهاز
-    if (req.method === "GET" && req.url === "/api/device/next") {
+    // جلب طلبات الجهاز المعلقة
+    if (
+      req.method === "GET" &&
+      req.url === "/api/device/next"
+    ) {
       const device = authenticateDevice(req);
-
       if (!device) {
         return sendJson(res, 401, {
           error: "Unauthorized device"
         });
       }
-
-      const queue = pendingCommands.get(device.deviceId) || [];
+      const queue =
+        pendingCommands.get(device.deviceId) || [];
       const command = queue.shift();
-
       pendingCommands.set(device.deviceId, queue);
-
       return sendJson(res, 200, {
         success: true,
         command: command || null
       });
     }
-
     return sendJson(res, 404, {
       error: "Not found"
     });
-
   } catch (error) {
     console.error("Request error:", error.message);
-
     return sendJson(res, 400, {
       error: error.message
     });
   }
 });
-
 const port = Number(process.env.PORT || 3000);
-
 server.listen(port, async () => {
-  console.log(`Server listening on port ${port}`);
-
+  console.log(`API listening on ${port}`);
   try {
     await bot.start({
-      onStart: () => console.log("Telegram bot started")
+      onStart: () => {
+        console.log("Telegram bot started");
+      }
     });
   } catch (error) {
-    console.error("Telegram bot error:", error.message);
+    console.error(
+      "Telegram bot error:",
+      error.message
+    );
   }
 });
-
 process.once("SIGTERM", () => {
   bot.stop();
   server.close();
