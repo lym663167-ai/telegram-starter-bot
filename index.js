@@ -3,6 +3,9 @@ import crypto from "node:crypto";
 import { Bot } from "grammy";
 import { registerCommands } from "./src/commands.js";
 
+import { initializeApp, cert, getApps } from "firebase-admin/app";
+import { getMessaging } from "firebase-admin/messaging";
+
 const token = process.env.TELEGRAM_BOT_TOKEN;
 const ownerId =
   process.env.TELEGRAM_OWNER_ID ||
@@ -11,6 +14,86 @@ const ownerId =
 if (!token || !ownerId) {
   console.error("Missing Telegram configuration.");
   process.exit(1);
+}
+
+// إعداد Firebase Admin
+let firebaseReady = false;
+
+try {
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+
+  const privateKey = (
+    process.env.FIREBASE_PRIVATE_KEY || ""
+  ).replace(/\\n/g, "\n").trim();
+
+  if (!projectId || !clientEmail || !privateKey) {
+    throw new Error("Missing Firebase environment variables");
+  }
+
+  if (!getApps().length) {
+    initializeApp({
+      credential: cert({
+        projectId,
+        clientEmail,
+        privateKey
+      })
+    });
+  }
+
+  firebaseReady = true;
+  console.log("Firebase Admin initialized");
+
+} catch (error) {
+  console.error("Firebase initialization failed:", error.message);
+}
+
+// إرسال تنبيه للجهاز
+async function sendDevicePush(device) {
+  if (!firebaseReady) {
+    return {
+      success: false,
+      error: "Firebase is not ready"
+    };
+  }
+
+  if (!device?.fcmToken) {
+    return {
+      success: false,
+      error: "Device has no FCM token"
+    };
+  }
+
+  try {
+    const messageId = await getMessaging().send({
+      token: device.fcmToken,
+      data: {
+        action: "refresh"
+      },
+      android: {
+        priority: "high"
+      }
+    });
+
+    console.log(
+      "FCM notification sent:",
+      device.deviceId,
+      messageId
+    );
+
+    return {
+      success: true,
+      messageId
+    };
+
+  } catch (error) {
+    console.error("FCM send failed:", error.message);
+
+    return {
+      success: false,
+      error: error.message
+    };
+  }
 }
 
 const bot = new Bot(token);
@@ -30,6 +113,7 @@ bot.use(async (ctx, next) => {
     } else if (ctx.chat) {
       await ctx.reply("⛔ غير مصرح لك باستخدام هذا البوت.");
     }
+
     return;
   }
 
@@ -40,7 +124,8 @@ bot.use(async (ctx, next) => {
 registerCommands(bot, {
   devices,
   pairingCodes,
-  pendingCommands
+  pendingCommands,
+  sendDevicePush
 });
 
 function readBody(req) {
@@ -105,6 +190,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && req.url === "/api/status") {
       return sendJson(res, 200, {
         status: "online",
+        firebase: firebaseReady,
         devices: devices.size,
         pendingCommands: [...pendingCommands.values()]
           .reduce((sum, queue) => sum + queue.length, 0)
