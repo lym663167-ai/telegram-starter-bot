@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 
 export function registerCommands(
   bot,
-  { devices, pairingCodes, pendingCommands }
+  { devices, pairingCodes, pendingCommands, sendDevicePush }
 ) {
   const mainMenu = new InlineKeyboard()
     .text("📱 الأجهزة", "devices").row()
@@ -74,22 +74,48 @@ export function registerCommands(
     return id;
   }
 
+  // إضافة الطلب ومحاولة تنبيه الجهاز
   async function requestDevice(ctx, type, payload = {}) {
     const entry = getFirstDevice();
 
     if (!entry) {
-      await ctx.reply("⚠️ لا يوجد جهاز مرتبط. اربط جهازك أولاً.");
+      await ctx.reply(
+        "⚠️ لا يوجد جهاز مرتبط. اربط جهازك أولاً."
+      );
       return;
     }
 
-    const [deviceId] = entry;
-    const commandId = enqueue(deviceId, type, payload);
+    const [deviceId, device] = entry;
 
-    await ctx.reply(
-      `✅ تم إرسال الطلب إلى الجهاز.\n` +
-      `رقم الطلب: ${commandId}\n\n` +
-      `بانتظار استجابة التطبيق وموافقة صاحب الجهاز عند الحاجة.`
+    const commandId = enqueue(
+      deviceId,
+      type,
+      payload
     );
+
+    let pushResult = {
+      success: false
+    };
+
+    if (typeof sendDevicePush === "function") {
+      pushResult = await sendDevicePush(device);
+    }
+
+    if (pushResult.success) {
+      await ctx.reply(
+        `✅ أُضيف الطلب إلى قائمة الانتظار.\n` +
+        `🔔 أُرسل تنبيه للجهاز.\n` +
+        `رقم الطلب: ${commandId}\n\n` +
+        `بانتظار استجابة التطبيق وموافقة صاحب الجهاز عند الحاجة.`
+      );
+    } else {
+      await ctx.reply(
+        `📨 أُضيف الطلب إلى قائمة الانتظار.\n` +
+        `⚠️ تعذر إرسال تنبيه للجهاز حالياً.\n` +
+        `رقم الطلب: ${commandId}\n\n` +
+        `سيبقى الطلب محفوظاً حتى يحاول التطبيق جلبه.`
+      );
+    }
   }
 
   bot.command("start", async (ctx) => {
@@ -161,7 +187,9 @@ export function registerCommands(
     }
 
     if (action === "add_device") {
-      const code = crypto.randomBytes(3).toString("hex").toUpperCase();
+      const code = crypto.randomBytes(3)
+        .toString("hex")
+        .toUpperCase();
 
       pairingCodes.set(code, {
         ownerId: String(ctx.from.id),
@@ -189,7 +217,7 @@ export function registerCommands(
     }
 
     if (action === "refresh") {
-      await ctx.reply("🔄 يتم تحديث المعلومات عند وصول تحديث جديد من الجهاز.");
+      await requestDevice(ctx, "refresh");
       return;
     }
 
@@ -204,7 +232,9 @@ export function registerCommands(
 
     if (menus[action]) {
       const [title, keyboard] = menus[action];
-      await ctx.reply(title, { reply_markup: keyboard });
+      await ctx.reply(title, {
+        reply_markup: keyboard
+      });
       return;
     }
 
@@ -243,7 +273,10 @@ export function registerCommands(
       return;
     }
 
-    if (action === "send_message" || action === "send_notification") {
+    if (
+      action === "send_message" ||
+      action === "send_notification"
+    ) {
       waitingForText.set(ctx.from.id, action);
 
       await ctx.reply(
@@ -265,8 +298,12 @@ export function registerCommands(
 
     await requestDevice(
       ctx,
-      action === "send_message" ? "display_message" : "display_notification",
-      { text: ctx.message.text }
+      action === "send_message"
+        ? "display_message"
+        : "display_notification",
+      {
+        text: ctx.message.text
+      }
     );
   });
 }
