@@ -3,15 +3,26 @@ import crypto from "node:crypto";
 import { Bot } from "grammy";
 import { registerCommands } from "./src/commands.js";
 
-import { initializeApp, cert, getApps } from "firebase-admin/app";
+import {
+  initializeApp,
+  cert,
+  getApps
+} from "firebase-admin/app";
+
 import { getMessaging } from "firebase-admin/messaging";
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
-const ownerId =
-  process.env.TELEGRAM_OWNER_ID ||
-  process.env.OWNER_IDS;
 
-if (!token || !ownerId) {
+const ownerIds = (
+  process.env.TELEGRAM_OWNER_ID ||
+  process.env.OWNER_IDS ||
+  ""
+)
+  .split(",")
+  .map(id => id.trim())
+  .filter(Boolean);
+
+if (!token || ownerIds.length === 0) {
   console.error("Missing Telegram configuration.");
   process.exit(1);
 }
@@ -102,9 +113,9 @@ const devices = new Map();
 const pairingCodes = new Map();
 const pendingCommands = new Map();
 
-// حماية البوت
+// حماية البوت: السماح للحسابين
 bot.use(async (ctx, next) => {
-  if (String(ctx.from?.id) !== String(ownerId)) {
+  if (!ownerIds.includes(String(ctx.from?.id))) {
     if (ctx.callbackQuery) {
       await ctx.answerCallbackQuery({
         text: "غير مصرح لك باستخدام هذا البوت.",
@@ -210,7 +221,7 @@ const server = http.createServer(async (req, res) => {
       if (
         !pending ||
         pending.expiresAt < Date.now() ||
-        pending.ownerId !== String(ownerId)
+        !ownerIds.includes(String(pending.ownerId))
       ) {
         return sendJson(res, 401, {
           error: "Invalid or expired pairing code"
